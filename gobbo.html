@@ -124,7 +124,7 @@ footer{text-align:center;color:var(--muted);font-size:11px;padding:24px 16px 40p
     <div class="card">
       <h2>Registrazione libera</h2>
       <p class="muted" style="margin-top:0">Parla senza testo: apre la fotocamera e registra.</p>
-      <button class="btn" id="freeRec">Apri lo studio senza testo</button>
+      <button class="btn" id="freeRec">Apri lo studio senza testo</button> <button class="btn" id="freeVoice">Solo voce, senza testo</button>
     </div>
   </section>
 
@@ -215,8 +215,9 @@ const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&qu
 function renderTexts(){
   const el=$('#textList');
   if(!texts.length){el.innerHTML='<p class="muted">Nessun testo ancora. Incollane uno qui sopra.</p>';return}
-  el.innerHTML=texts.map((t,i)=>`<div class="item"><div class="t"><b>${esc(t.title)}</b><span class="muted">${t.body.split(/\s+/).filter(Boolean).length} parole · circa ${Math.max(1,Math.round(t.body.split(/\s+/).length/140))} min${t.pos?' · segnalibro salvato':''}</span></div><button class="btn primary" data-open="${i}">Leggi e registra</button><button class="btn danger" data-del="${i}">Elimina</button></div>`).join('');
+  el.innerHTML=texts.map((t,i)=>`<div class="item"><div class="t"><b>${esc(t.title)}</b><span class="muted">${t.body.split(/\s+/).filter(Boolean).length} parole · circa ${Math.max(1,Math.round(t.body.split(/\s+/).length/140))} min${t.pos?' · segnalibro salvato':''}</span></div><button class="btn primary" data-open="${i}">Leggi e registra</button><button class="btn" data-voice="${i}">Solo voce</button><button class="btn danger" data-del="${i}">Elimina</button></div>`).join('');
   el.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>openStudio(+b.dataset.open));
+  el.querySelectorAll('[data-voice]').forEach(b=>b.onclick=()=>openStudio(+b.dataset.voice,true));
   el.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{const t=texts[+b.dataset.del];if(confirm('Eliminare "'+t.title+'" da questa app? Il file originale non viene toccato.')){texts.splice(+b.dataset.del,1);saveTexts();renderTexts()}});
 }
 $('#saveText').onclick=()=>{
@@ -253,10 +254,10 @@ async function renderTakes(){
   el.innerHTML='';
   list.forEach(t=>{
     const u=URL.createObjectURL(t.blob);urls.push(u);
-    const ext=t.blob.type.includes('mp4')?'mp4':'webm';
+    const ext=t.blob.type.includes('mp4')?(t.audio?'m4a':'mp4'):(t.audio?'weba':'webm');
     const name=(t.title||'Ripresa').replace(/[^\w\- àèéìòù]/gi,'').trim()+' '+new Date(t.id).toISOString().slice(0,16).replace('T',' ').replace(':','.')+'.'+ext;
     const row=document.createElement('div');row.className='item take';
-    row.innerHTML=`<video src="${u}" controls playsinline preload="metadata"></video><div class="t"><b>${esc(t.title||'Registrazione libera')}</b><span class="muted">${new Date(t.id).toLocaleString('it-IT')} · ${fmt(t.dur)} · ${(t.blob.size/1048576).toFixed(1)} MB</span></div>`;
+    row.innerHTML=`${t.audio?`<audio src="${u}" controls preload="metadata" style="width:180px;max-width:40vw"></audio>`:`<video src="${u}" controls playsinline preload="metadata"></video>`}<div class="t"><b>${esc(t.title||'Registrazione libera')}${t.audio?' · solo voce':''}</b><span class="muted">${new Date(t.id).toLocaleString('it-IT')} · ${fmt(t.dur)} · ${(t.blob.size/1048576).toFixed(1)} MB</span></div>`;
     const a=document.createElement('a');a.className='btn primary';a.textContent='Scarica';a.href=u;a.download=name;
     const d=document.createElement('button');d.className='btn danger';d.textContent='Elimina';
     d.onclick=async()=>{if(confirm('Eliminare questa ripresa dal dispositivo? Se non l\'hai scaricata, va persa.')){await delTake(t.id);renderTakes()}};
@@ -266,7 +267,7 @@ async function renderTakes(){
 const fmt=s=>String(Math.floor(s/60)).padStart(2,'0')+':'+String(Math.floor(s%60)).padStart(2,'0');
 
 /* ---------- Studio ---------- */
-let cur=-1,stream=null,facing='user',playing=false,last=0,rec=null,chunks=[],recStart=0,tick=null;
+let soloVoce=false,cur=-1,stream=null,facing='user',playing=false,last=0,rec=null,chunks=[],recStart=0,tick=null;
 const P=$('#prompter'),T=$('#ptext');
 let speed=LS.get('gobbo_speed',45),fsize=LS.get('gobbo_fsize',38),mirror=LS.get('gobbo_mirror',false);
 $('#speed').value=speed;$('#fsize').value=fsize;$('#quality').value=LS.get('gobbo_q','720');
@@ -276,8 +277,9 @@ $('#speed').oninput=e=>{speed=+e.target.value;LS.set('gobbo_speed',speed)};
 $('#fsize').oninput=e=>{fsize=+e.target.value;LS.set('gobbo_fsize',fsize);applyLook()};
 $('#mirBtn').onclick=()=>{mirror=!mirror;LS.set('gobbo_mirror',mirror);applyLook()};
 
-async function openStudio(i){
-  cur=i;const t=texts[i];
+async function openStudio(i,voce){
+  soloVoce=!!voce;cur=i;const t=texts[i];
+  $('#cam').classList.toggle('hidden',soloVoce);$('#flipBtn').classList.toggle('hidden',soloVoce);
   $('#prompter').classList.toggle('hidden',!t);$('#guide').classList.toggle('hidden',!t);
   $('#playBtn').classList.toggle('hidden',!t);$('#topBtn').classList.toggle('hidden',!t);$('#mirBtn').classList.toggle('hidden',!t);
   T.textContent=t?t.body:'';applyLook();
@@ -286,13 +288,19 @@ async function openStudio(i){
   await startCam();
 }
 $('#freeRec').onclick=()=>openStudio(-1);
+$('#freeVoice').onclick=()=>openStudio(-1,true);
 async function startCam(){
   stopCam();$('#camErr').classList.add('hidden');
   const h=+LS.get('gobbo_q','720');
   try{
+    if(soloVoce){
+      stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
+      const e=$('#camErr');e.textContent='Solo voce: la fotocamera resta spenta. Premi il tasto rosso per registrare.';e.classList.remove('hidden');e.style.top='45%';return;
+    }
+    $('#camErr').style.top='';
     stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:h*16/9},height:{ideal:h}},audio:{echoCancellation:true,noiseSuppression:true}});
     $('#cam').srcObject=stream;$('#cam').classList.toggle('selfie',facing==='user');
-  }catch(e){$('#camErr').textContent='Non riesco ad aprire la fotocamera o il microfono. Controlla di aver dato il permesso al browser, poi riapri lo studio.';$('#camErr').classList.remove('hidden')}
+  }catch(e){$('#camErr').textContent='Non riesco ad aprire '+(soloVoce?'il microfono':'la fotocamera o il microfono')+'. Controlla di aver dato il permesso al browser, poi riapri lo studio.';$('#camErr').classList.remove('hidden')}
 }
 function stopCam(){if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}}
 $('#flipBtn').onclick=()=>{if(rec)return;facing=facing==='user'?'environment':'user';startCam()};
@@ -308,18 +316,18 @@ function step(ts){if(!playing)return;if(last){P.scrollTop+=speed*(ts-last)/1000*
 $('#playBtn').onclick=()=>setPlay(!playing);
 $('#topBtn').onclick=()=>{P.scrollTop=0};
 
-function pickMime(){return['video/mp4;codecs=avc1.42E01E,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'].find(m=>window.MediaRecorder&&MediaRecorder.isTypeSupported(m))||''}
+function pickMime(){if(soloVoce)return['audio/mp4;codecs=mp4a.40.2','audio/mp4','audio/webm;codecs=opus','audio/webm'].find(m=>window.MediaRecorder&&MediaRecorder.isTypeSupported(m))||'';return['video/mp4;codecs=avc1.42E01E,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'].find(m=>window.MediaRecorder&&MediaRecorder.isTypeSupported(m))||''}
 async function countdown(){const c=$('#count');c.classList.remove('hidden');for(const n of[3,2,1]){c.textContent=n;await new Promise(r=>setTimeout(r,800))}c.classList.add('hidden')}
 async function startRec(){
   if(!stream||rec)return;
-  if(!window.MediaRecorder){$('#timer').textContent='Questo browser non registra video: usa Chrome o Safari aggiornati';return}
+  if(!window.MediaRecorder){$('#timer').textContent='Questo browser non registra: usa Chrome o Safari aggiornati';return}
   await countdown();
   chunks=[];const mime=pickMime();
-  try{rec=new MediaRecorder(stream,mime?{mimeType:mime,videoBitsPerSecond:LS.get('gobbo_q','720')==='1080'?8e6:4e6}:undefined)}catch(e){rec=new MediaRecorder(stream)}
+  try{rec=new MediaRecorder(stream,mime?(soloVoce?{mimeType:mime}:{mimeType:mime,videoBitsPerSecond:LS.get('gobbo_q','720')==='1080'?8e6:4e6}):undefined)}catch(e){rec=new MediaRecorder(stream)}
   rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
   rec.onstop=async()=>{
-    const blob=new Blob(chunks,{type:rec.mimeType||mime||'video/webm'}),dur=(Date.now()-recStart)/1000;
-    await putTake({id:Date.now(),title:cur>=0&&texts[cur]?texts[cur].title:'',dur,blob});
+    const blob=new Blob(chunks,{type:rec.mimeType||mime||(soloVoce?'audio/webm':'video/webm')}),dur=(Date.now()-recStart)/1000;
+    await putTake({audio:soloVoce,id:Date.now(),title:cur>=0&&texts[cur]?texts[cur].title:'',dur,blob});
     rec=null;$('#recBtn').classList.remove('on');$('#timer').classList.remove('rec');
     $('#timer').textContent='Salvata · '+fmt(dur);
   };
